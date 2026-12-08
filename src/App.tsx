@@ -264,7 +264,7 @@ export function App() {
       />
 
       {/* Reading Plan Update Notice Modal */}
-      <UpdateNoticeModal />
+      <UpdateNoticeModal onOpenBibleChat={() => setIsBibleChatOpen(true)} />
 
       {/* Bible AI Assistant Modal */}
       <BibleChatModal
