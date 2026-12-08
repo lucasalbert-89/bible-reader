@@ -7,12 +7,13 @@ import { DayDetailModal } from './components/DayDetailModal';
 import { AuthModal } from './components/AuthModal';
 import { UserProfileModal } from './components/UserProfileModal';
 import { BibleReaderModal, BibleTargetPointer } from './components/BibleReaderModal';
+import { BibleChatModal } from './components/BibleChatModal';
 import { UpdateNoticeModal } from './components/UpdateNoticeModal';
 import { useReadingProgress } from './hooks/useReadingProgress';
 import { getPlanDays } from './data/planGenerator';
 import { DayReading } from './types';
 import { useAuth } from './context/AuthContext';
-import { BookOpen, Scroll, Shield } from 'lucide-react';
+import { BookOpen, Scroll, Shield, Sparkles } from 'lucide-react';
 
 export function App() {
   // Theme management
@@ -79,6 +80,9 @@ export function App() {
   // User Profile modal
   const [isProfileOpen, setIsProfileOpen] = useState(false);
 
+  // Bible AI Assistant modal
+  const [isBibleChatOpen, setIsBibleChatOpen] = useState(false);
+
   // When plan changes, reset the active month to view overview
   const handleSelectPlan = (planId: typeof selectedPlan) => {
     setSelectedPlan(planId);
@@ -132,6 +136,7 @@ export function App() {
         onOpenAuth={() => setIsAuthOpen(true)}
         onOpenProfile={() => setIsProfileOpen(true)}
         onOpenBibleReader={() => handleOpenReader('Gênesis', 1)}
+        onOpenBibleChat={() => setIsBibleChatOpen(true)}
         isSyncing={isSyncing}
         syncedWithCloud={syncedWithCloud}
       />
@@ -260,6 +265,27 @@ export function App() {
 
       {/* Reading Plan Update Notice Modal */}
       <UpdateNoticeModal />
+
+      {/* Bible AI Assistant Modal */}
+      <BibleChatModal
+        isOpen={isBibleChatOpen}
+        onClose={() => setIsBibleChatOpen(false)}
+        onOpenReader={(book, chapter) => handleOpenReader(book, chapter)}
+      />
+
+      {/* Floating Bible Assistant Trigger */}
+      {!isBibleChatOpen && !isBibleReaderOpen && (
+        <button
+          type="button"
+          onClick={() => setIsBibleChatOpen(true)}
+          aria-label="Abrir Assistente Bíblico"
+          title="Assistente Bíblico (IA)"
+          className="fixed bottom-5 right-5 z-40 h-12 px-4 rounded-full bg-gradient-to-r from-reformedGold-600 to-reformedGold-700 hover:from-reformedGold-500 hover:to-reformedGold-600 text-white shadow-xl shadow-reformedGold-700/30 border border-reformedGold-400/40 flex items-center gap-2 font-bold text-xs sm:text-sm transition-all hover:scale-105 active:scale-95"
+        >
+          <Sparkles className="w-4 h-4" />
+          <span>Assistente Bíblico</span>
+        </button>
+      )}
 
     </div>
   );

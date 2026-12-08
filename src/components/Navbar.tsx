@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { BookOpen, Moon, Sun, User as UserIcon, Cloud, CloudOff, LogOut, Check } from 'lucide-react';
+import { BookOpen, Moon, Sun, User as UserIcon, Cloud, CloudOff, LogOut, Check, Sparkles } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 interface NavbarProps {
@@ -8,6 +8,7 @@ interface NavbarProps {
   onOpenAuth: () => void;
   onOpenProfile?: () => void;
   onOpenBibleReader?: () => void;
+  onOpenBibleChat?: () => void;
   isSyncing: boolean;
   syncedWithCloud: boolean;
 }
@@ -18,6 +19,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenAuth,
   onOpenProfile,
   onOpenBibleReader,
+  onOpenBibleChat,
   isSyncing,
   syncedWithCloud,
 }) => {
@@ -86,6 +88,19 @@ export const Navbar: React.FC<NavbarProps> = ({
             >
               <BookOpen className="w-4 h-4 text-reformedGold-600 dark:text-reformedGold-400" />
               <span className="hidden sm:inline">Bíblia</span>
+            </button>
+          )}
+
+          {/* Bible Assistant Quick Access Button */}
+          {onOpenBibleChat && (
+            <button
+              onClick={onOpenBibleChat}
+              aria-label="Assistente Bíblico"
+              title="Pesquisar versículos e assuntos bíblicos com IA"
+              className="h-10 px-3 rounded-xl border border-reformedGold-300/80 dark:border-reformedGold-600/40 bg-white dark:bg-reformedNavy-900 text-reformedGold-800 dark:text-reformedGold-200 hover:border-reformedGold-500 transition-all flex items-center gap-1.5 shadow-sm active:scale-95 text-xs font-bold"
+            >
+              <Sparkles className="w-4 h-4 text-reformedGold-600 dark:text-reformedGold-400" />
+              <span className="hidden md:inline">Pesquisar IA</span>
             </button>
           )}
 
