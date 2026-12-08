@@ -3,8 +3,14 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const DEFAULT_MODEL = 'gemini-2.5-flash';
-const FALLBACK_MODEL = 'gemini-2.0-flash';
+const MODEL_CANDIDATES = [
+  'gemini-flash-lite-latest',
+  'gemini-2.5-flash-lite',
+  'gemini-flash-latest',
+];
+
+const OFF_TOPIC_STANDARD_REPLY =
+  'Desculpe, não posso responder a esse tipo de pergunta. Estou programado apenas para pesquisar textos, versículos e assuntos da Bíblia Sagrada. Como posso ajudar no seu estudo bíblico hoje?';
 const MAX_MESSAGE_CHARS = 1000;
 const MAX_HISTORY_ITEMS = 6;
 const RATE_LIMIT_WINDOW_MS = 60_000;
@@ -41,12 +47,11 @@ REGRAS OBRIGATÓRIAS:
    - Responda sempre em português do Brasil, de forma clara, respeitosa, objetiva e pastoral.
    - Nunca invente versículos ou referências. Cite apenas referências reais e verificáveis da Bíblia protestante (66 livros).
    - No campo "answer", explique o assunto de forma concisa (idealmente 1 a 3 parágrafos curtos ou tópicos diretos). Não precisa transcrever longos trechos no texto da resposta porque o aplicativo exibirá automaticamente o texto exato da tradução escolhida pelo usuário a partir do array "references".
-3. REFERÊNCIAS ESTRUTURADAS ("references"):
+3. REFERÊNCIAS ("references"):
    - Inclua de 1 a 5 referências bíblicas mais relevantes para a pergunta (ou lista vazia [] se "offTopic" for true).
-   - Use SEMPRE o nome canônico do livro em português com acentuação padrão, exatamente como na Bíblia em português:
-     Exemplos: "Gênesis", "Êxodo", "Levítico", "Números", "Deuteronômio", "Josué", "Juízes", "Rute", "1 Samuel", "2 Samuel", "1 Reis", "2 Reis", "1 Crônicas", "2 Crônicas", "Esdras", "Neemias", "Ester", "Jó", "Salmos", "Provérbios", "Eclesiastes", "Cânticos", "Isaías", "Jeremias", "Lamentações", "Ezequiel", "Daniel", "Oséias", "Joel", "Amós", "Obadias", "Jonas", "Miquéias", "Naum", "Habacuque", "Sofonias", "Ageu", "Zacarias", "Malaquias", "Mateus", "Marcos", "Lucas", "João", "Atos", "Romanos", "1 Coríntios", "2 Coríntios", "Gálatas", "Efésios", "Filipenses", "Colossenses", "1 Tessalonicenses", "2 Tessalonicenses", "1 Timóteo", "2 Timóteo", "Tito", "Filemom", "Hebreus", "Tiago", "1 Pedro", "2 Pedro", "1 João", "2 João", "3 João", "Judas", "Apocalipse".
-   - Informe "chapter" (inteiro >= 1), "verseStart" (inteiro >= 1, opcional) e "verseEnd" (inteiro >= verseStart, opcional).
-   - Informe "label" formatado, ex: "Filipenses 4:6-7" ou "Salmos 23".`;
+   - Cada item de "references" deve ser uma string simples no formato "Livro Capítulo:Versículo" ou "Livro Capítulo:Início-Fim" ou "Livro Capítulo".
+   - Exemplos válidos: "Filipenses 4:6-7", "1 Pedro 5:7", "Salmos 23", "João 3:16".
+   - Use SEMPRE o nome canônico do livro em português com acentuação padrão (ex.: "Gênesis", "Êxodo", "Salmos", "Provérbios", "Isaías", "Mateus", "João", "Romanos", "1 Coríntios", "Efésios", "Filipenses", "1 Pedro", "Apocalipse").`;
 
 const RESPONSE_SCHEMA = {
   type: 'OBJECT',
@@ -61,17 +66,9 @@ const RESPONSE_SCHEMA = {
     },
     references: {
       type: 'ARRAY',
-      description: 'Lista de referências bíblicas relevantes (0 a 5 itens).',
+      description: 'Lista de 0 a 5 referências bíblicas no formato "Livro Capítulo:Versículo", ex: "Filipenses 4:6-7".',
       items: {
-        type: 'OBJECT',
-        properties: {
-          book: { type: 'STRING', description: 'Nome canônico do livro em português.' },
-          chapter: { type: 'INTEGER', description: 'Número do capítulo (>= 1).' },
-          verseStart: { type: 'INTEGER', description: 'Versículo inicial (>= 1).' },
-          verseEnd: { type: 'INTEGER', description: 'Versículo final (>= verseStart).' },
-          label: { type: 'STRING', description: 'Rótulo formatado, ex: João 3:16.' },
-        },
-        required: ['book', 'chapter'],
+        type: 'STRING',
       },
     },
   },
@@ -106,20 +103,49 @@ function checkRateLimit(key: string): boolean {
   return true;
 }
 
+function parseReferenceString(text: string): BibleReference | null {
+  const clean = text.trim();
+  const match = clean.match(/^(.+?)\s+(\d+)(?::(\d+)(?:\s*[-–]\s*(\d+))?)?$/);
+  if (!match) return null;
+
+  const book = match[1].trim();
+  const chapter = Number(match[2]);
+  if (!book || !Number.isInteger(chapter) || chapter < 1 || chapter > 150) return null;
+
+  const verseStart = match[3] ? Number(match[3]) : undefined;
+  const verseEndRaw = match[4] ? Number(match[4]) : undefined;
+  const verseEnd = verseStart && verseEndRaw && verseEndRaw >= verseStart
+    ? verseEndRaw
+    : verseStart;
+
+  const label = verseStart
+    ? verseEnd && verseEnd !== verseStart
+      ? `${book} ${chapter}:${verseStart}-${verseEnd}`
+      : `${book} ${chapter}:${verseStart}`
+    : `${book} ${chapter}`;
+
+  return { book, chapter, verseStart, verseEnd, label };
+}
+
 function sanitizeReferences(raw: unknown): BibleReference[] {
   if (!Array.isArray(raw)) return [];
   const cleaned: BibleReference[] = [];
   for (const item of raw.slice(0, 5)) {
+    if (typeof item === 'string') {
+      const parsed = parseReferenceString(item);
+      if (parsed) cleaned.push(parsed);
+      continue;
+    }
     if (!item || typeof item !== 'object') continue;
     const rec = item as Record<string, unknown>;
     const book = typeof rec.book === 'string' ? rec.book.trim() : '';
     const chapter = Number(rec.chapter);
     if (!book || !Number.isInteger(chapter) || chapter < 1 || chapter > 150) continue;
 
-    const verseStart = Number.isInteger(Number(rec.verseStart)) && Number(rec.verseStart) >= 1
+    const verseStart = Number.isInteger(Number(rec.verseStart)) && Number(rec.verseStart) >= 1 && Number(rec.verseStart) <= 176
       ? Number(rec.verseStart)
       : undefined;
-    const verseEndRaw = Number.isInteger(Number(rec.verseEnd)) && Number(rec.verseEnd) >= 1
+    const verseEndRaw = Number.isInteger(Number(rec.verseEnd)) && Number(rec.verseEnd) >= 1 && Number(rec.verseEnd) <= 176
       ? Number(rec.verseEnd)
       : undefined;
     const verseEnd = verseStart && verseEndRaw && verseEndRaw >= verseStart
@@ -143,6 +169,31 @@ function sanitizeReferences(raw: unknown): BibleReference[] {
   return cleaned;
 }
 
+async function listAvailableFlashModels(apiKey: string): Promise<string[]> {
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
+  );
+  if (!res.ok) return [];
+  const data = await res.json();
+  const models: Array<{ name?: string; supportedGenerationMethods?: string[] }> = Array.isArray(data?.models)
+    ? data.models
+    : [];
+
+  return models
+    .filter(
+      (m) =>
+        typeof m.name === 'string' &&
+        m.name.includes('gemini') &&
+        m.name.includes('flash') &&
+        !m.name.includes('image') &&
+        !m.name.includes('tts') &&
+        !m.name.includes('audio') &&
+        Array.isArray(m.supportedGenerationMethods) &&
+        m.supportedGenerationMethods.includes('generateContent')
+    )
+    .map((m) => m.name!.replace(/^models\//, ''));
+}
+
 async function callGemini(
   apiKey: string,
   model: string,
@@ -150,7 +201,7 @@ async function callGemini(
 ) {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-  const res = await fetch(endpoint, {
+  return await fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -166,13 +217,20 @@ async function callGemini(
       },
     }),
   });
-
-  return res;
 }
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
+  }
+
+  if (req.method === 'GET') {
+    const apiKey = Deno.env.get('GEMINI_API_KEY')?.trim();
+    if (!apiKey) {
+      return jsonResponse({ ok: false, error: 'GEMINI_API_KEY não configurada.' }, 503);
+    }
+    const flashModels = await listAvailableFlashModels(apiKey);
+    return jsonResponse({ ok: true, models: MODEL_CANDIDATES, flashModels });
   }
 
   if (req.method !== 'POST') {
@@ -227,25 +285,57 @@ Deno.serve(async (req) => {
       parts: [{ text: `[Tradução preferida do leitor: ${version}]\n${message}` }],
     });
 
-    const primaryModel = Deno.env.get('GEMINI_MODEL')?.trim() || DEFAULT_MODEL;
-    let geminiRes = await callGemini(apiKey, primaryModel, contents);
+    const customModel = Deno.env.get('GEMINI_MODEL')?.trim();
+    const modelsToTry = customModel
+      ? [customModel, ...MODEL_CANDIDATES.filter((m) => m !== customModel)]
+      : MODEL_CANDIDATES;
 
-    if (!geminiRes.ok && (geminiRes.status === 404 || geminiRes.status === 503) && primaryModel !== FALLBACK_MODEL) {
-      geminiRes = await callGemini(apiKey, FALLBACK_MODEL, contents);
+    const errors: string[] = [];
+    let geminiRes: Response | null = null;
+    let succeeded = false;
+
+    for (const model of modelsToTry) {
+      const res = await callGemini(apiKey, model, contents);
+      if (res.ok) {
+        geminiRes = res;
+        succeeded = true;
+        break;
+      }
+      const errText = await res.text();
+      let msg = '';
+      try {
+        msg = JSON.parse(errText)?.error?.message || errText.slice(0, 180);
+      } catch {
+        msg = errText.slice(0, 180);
+      }
+      errors.push(`[${model} HTTP ${res.status}] ${msg}`);
+      geminiRes = res;
+      if (res.status !== 404 && res.status !== 503 && res.status !== 429) {
+        break;
+      }
     }
 
-    if (geminiRes.status === 429) {
+    if (!geminiRes) {
+      return jsonResponse({ error: 'Nenhum modelo disponível para consulta.' }, 502);
+    }
+
+    if (!succeeded && geminiRes.status === 429) {
       return jsonResponse(
-        { error: 'Limite momentâneo da IA gratuita atingido. Aguarde cerca de 1 minuto e tente novamente.' },
+        {
+          error: 'Limite momentâneo da IA gratuita atingido. Aguarde cerca de 1 minuto e tente novamente.',
+          details: errors.join(' | '),
+        },
         429
       );
     }
 
-    if (!geminiRes.ok) {
-      const errText = await geminiRes.text();
-      console.error('Erro Gemini API:', geminiRes.status, errText);
+    if (!succeeded) {
+      console.error('Erro Gemini API:', errors.join(' | '));
       return jsonResponse(
-        { error: 'Não foi possível consultar o assistente bíblico agora. Tente novamente em instantes.' },
+        {
+          error: 'Não foi possível consultar o assistente bíblico agora. Tente novamente em instantes.',
+          details: errors.join(' | '),
+        },
         502
       );
     }
@@ -267,12 +357,15 @@ Deno.serve(async (req) => {
     let parsed: ChatModelOutput;
     try {
       const jsonObj = JSON.parse(rawText);
+      const isOffTopic = Boolean(jsonObj.offTopic);
       parsed = {
-        answer: typeof jsonObj.answer === 'string' && jsonObj.answer.trim()
-          ? jsonObj.answer.trim()
-          : 'Não consegui formular a resposta. Tente perguntar de outra forma sobre a Bíblia.',
-        offTopic: Boolean(jsonObj.offTopic),
-        references: jsonObj.offTopic ? [] : sanitizeReferences(jsonObj.references),
+        answer: isOffTopic
+          ? OFF_TOPIC_STANDARD_REPLY
+          : typeof jsonObj.answer === 'string' && jsonObj.answer.trim()
+            ? jsonObj.answer.trim()
+            : 'Não consegui formular a resposta. Tente perguntar de outra forma sobre a Bíblia.',
+        offTopic: isOffTopic,
+        references: isOffTopic ? [] : sanitizeReferences(jsonObj.references),
       };
     } catch {
       parsed = {
@@ -286,7 +379,10 @@ Deno.serve(async (req) => {
   } catch (err) {
     console.error('Erro inesperado em bible-chat:', err);
     return jsonResponse(
-      { error: 'Erro interno ao processar sua pesquisa bíblica.' },
+      {
+        error: 'Erro interno ao processar sua pesquisa bíblica.',
+        details: err instanceof Error ? `${err.name}: ${err.message}` : String(err),
+      },
       500
     );
   }
